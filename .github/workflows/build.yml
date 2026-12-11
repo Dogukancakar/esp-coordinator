@@ -10,7 +10,7 @@ on:
         default: 'v1.0.0.0'
         type: string
 permissions:
-  contents: write
+  contents: read
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 jobs:
@@ -19,36 +19,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - chip: esp32c5
-            transport: usb
-            antenna: ceramic
-          - chip: esp32c5
-            transport: usb
-            antenna: external
-          - chip: esp32c5
-            transport: uart
-            antenna: ceramic
-          - chip: esp32c5
-            transport: uart
-            antenna: external
-          - chip: esp32c6
-            transport: usb
-            antenna: ceramic
           - chip: esp32c6
             transport: usb
             antenna: external
-          - chip: esp32c6
-            transport: uart
-            antenna: ceramic
-          - chip: esp32c6
-            transport: uart
-            antenna: external
-          - chip: esp32h2
-            transport: usb
-            antenna: ceramic
-          - chip: esp32h2
-            transport: uart
-            antenna: ceramic
     steps:
     - name: Checkout repo
       uses: actions/checkout@v4
@@ -102,28 +75,3 @@ jobs:
         files: |
           esp-coordinator-*.bin
           *.zigbee
-  deploy-to-web:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout master branch
-      uses: actions/checkout@v4
-      with:
-        ref: master
-        fetch-depth: 0
-    - name: Clear web folder
-      run: |
-        mkdir -p docs/firmware
-        rm -rf docs/firmware/*
-    - name: Download all workspace artifacts to web folder
-      uses: actions/download-artifact@v4
-      with:
-        path: docs/firmware
-        merge-multiple: true
-    - name: Commit and Push to GitHub
-      run: |
-        git config --global user.name 'GitHub Actions Bot'
-        git config --global user.email 'github-actions-bot@github.com'
-        git add docs/firmware/
-        git commit -m "Automated update of firmware binaries" || echo "No changes to commit"
-        git push origin master

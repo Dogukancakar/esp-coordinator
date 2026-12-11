@@ -3,6 +3,99 @@
 #include "app.h"
 #include <esp_mac.h>
 
+
+// APSME-ADD-GROUP support
+template <> struct zb_ncp::cmd_handle<APSME_ADD_GROUP> :
+    cmd_base<zb_ncp::cmd_handle<APSME_ADD_GROUP>> {
+
+    static constexpr const char* name = "APSME_ADD_GROUP";
+    static inline std::atomic<bool> busy{false};
+    static inline zb_ncp::cmd_t pending{};
+    static inline uint16_t group_id = 0;
+    static inline uint8_t endpoint = 0;
+
+    static void finish(ncp_generic_status_t status) {
+        report_failed(pending, status);
+        busy.store(false, std::memory_order_release);
+    }
+
+    static void confirm(uint8_t buf) {
+        bool joined = zb_aps_is_endpoint_in_group(
+            group_id, endpoint);
+
+        ESP_LOGI(TAG, "APS group %u endpoint %u joined=%d",
+                 group_id, endpoint, joined);
+
+        if (buf) zb_buf_free(buf);
+
+        finish(joined ? GENERIC_OK : GENERIC_ERROR);
+    }
+
+    static void allocate(uint8_t buf, uint16_t unused) {
+        if (!buf) {
+            finish(GENERIC_NO_MEMORY);
+            return;
+        }
+
+        auto req = ZB_BUF_GET_PARAM(
+            buf, zb_apsme_add_group_req_t);
+
+        req->group_address = group_id;
+        req->endpoint = endpoint;
+        req->confirm_cb = confirm;
+
+        zb_zdo_add_group_req(buf);
+    }
+
+    static void execute(uint8_t unused) {
+        if (zb_aps_is_endpoint_in_group(group_id, endpoint)) {
+            finish(GENERIC_OK);
+            return;
+        }
+
+        auto ret = zb_buf_get_out_delayed_ext(
+            allocate, 0, sizeof(zb_apsme_add_group_req_t));
+
+        if (ret != RET_OK) {
+            finish(GENERIC_NO_MEMORY);
+        }
+    }
+
+    static void process(const zb_ncp::cmd_t& cmd,
+                        const void* buffer, uint16_t len) {
+        if (!buffer || len != 3) {
+            report_failed(cmd, GENERIC_INVALID_PARAMETER);
+            return;
+        }
+
+        if (busy.exchange(true)) {
+            report_failed(cmd, GENERIC_BUSY);
+            return;
+        }
+
+        pending = cmd;
+
+        const auto* data = static_cast<const uint8_t*>(buffer);
+        group_id = data[0] | (uint16_t(data[1]) << 8);
+        endpoint = data[2];
+
+        if (endpoint == 0 || endpoint > 240) {
+            finish(GENERIC_INVALID_PARAMETER);
+            return;
+        }
+
+        zb_ret_t ret;
+        {
+            utils::critical_section lock(&zb_ncp::m_mux_lock);
+            ret = ZB_SCHEDULE_APP_CALLBACK(execute, 0);
+        }
+
+        if (ret != RET_OK) {
+            finish(GENERIC_ERROR);
+        }
+    }
+};
+
 template <> struct zb_ncp::cmd_handle<GET_JOINED> :
     immediate_cmd_process<GET_JOINED>,
     general_status_res<GET_JOINED, uint8_t> {
